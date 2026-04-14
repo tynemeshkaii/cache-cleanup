@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+
+<html class="light" lang="ru"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#137fec",
+                        "background-light": "#f6f7f8",
+                        "background-dark": "#101922",
+                    },
+                    fontFamily: {
+                        "display": ["Inter", "sans-serif"]
+                    },
+                    borderRadius: {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                },
+            },
+        }
+    </script>
+<style>
+        .skeuo-toggle {
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .skeuo-handle {
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.9);
+            background: linear-gradient(180deg, #ffffff 0%, #f0f0f0 100%);
+        }
+        .row-hover:hover {
+            background-color: rgba(19, 127, 236, 0.04);
+        }
+    </style>
+</head>
+<body class="bg-background-light dark:bg-background-dark font-display text-slate-900 dark:text-slate-100 antialiased">
+<div class="relative flex min-h-screen w-full flex-col overflow-x-hidden">
+<div class="layout-container flex h-full grow flex-col">
+<div class="mx-auto w-full max-w-[800px] flex-1 py-8 px-4">
+<header class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-6 mb-6">
+<div class="flex items-center gap-3">
+<div class="bg-primary p-2 rounded-lg text-white">
+<span class="material-symbols-outlined text-2xl">analytics</span>
+</div>
+<div>
+<h1 class="text-xl font-bold tracking-tight">Анализ категорий</h1>
+<p class="text-slate-500 dark:text-slate-400 text-xs">Обнаружено 4.54 ГБ временных файлов</p>
+</div>
+</div>
+<button class="flex items-center justify-center rounded-lg h-10 w-10 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 transition-colors">
+<span class="material-symbols-outlined">settings</span>
+</button>
+</header>
+<div class="flex items-center justify-between mb-4 px-2">
+<h2 class="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Системные области</h2>
+<button class="text-primary text-sm font-medium hover:underline">Выбрать всё</button>
+</div>
+<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+<div class="flex items-center gap-4 px-4 py-3 border-b border-slate-100 dark:border-slate-800 row-hover transition-colors">
+<div class="flex items-center justify-center rounded-lg bg-primary/10 text-primary shrink-0 size-10">
+<span class="material-symbols-outlined">folder_open</span>
+</div>
+<div class="flex flex-col flex-1">
+<p class="text-sm font-bold leading-tight">Кэш пользователя</p>
+<p class="text-xs text-slate-500 dark:text-slate-400">~/Library/Caches</p>
+</div>
+<div class="text-right mr-4">
+<p class="text-sm font-semibold">1.2 ГБ</p>
+</div>
+<div class="shrink-0">
+<label class="relative flex h-6 w-11 cursor-pointer items-center rounded-full skeuo-toggle bg-slate-200 dark:bg-slate-700 p-0.5 has-[:checked]:bg-primary transition-colors">
+<input checked="" class="invisible absolute peer" type="checkbox"/>
+<div class="h-5 w-5 rounded-full skeuo-handle transition-all peer-checked:translate-x-5"></div>
+</label>
+</div>
+</div>
+<div class="flex items-center gap-4 px-4 py-3 border-b border-slate-100 dark:border-slate-800 row-hover transition-colors">
+<div class="flex items-center justify-center rounded-lg bg-primary/10 text-primary shrink-0 size-10">
+<span class="material-symbols-outlined">package_2</span>
+</div>
+<div class="flex flex-col flex-1">
+<p class="text-sm font-bold leading-tight">Кэш контейнеров</p>
+<p class="text-xs text-slate-500 dark:text-slate-400">Application Support, Sandboxes</p>
+</div>
+<div class="text-right mr-4">
+<p class="text-sm font-semibold">840 МБ</p>
+</div>
+<div class="shrink-0">
+<label class="relative flex h-6 w-11 cursor-pointer items-center rounded-full skeuo-toggle bg-slate-200 dark:bg-slate-700 p-0.5 has-[:checked]:bg-primary transition-colors">
+<input checked="" class="invisible absolute peer" type="checkbox"/>
+<div class="h-5 w-5 rounded-full skeuo-handle transition-all peer-checked:translate-x-5"></div>
+</label>
+</div>
+</div>
+<div class="flex items-center gap-4 px-4 py-3 border-b border-slate-100 dark:border-slate-800 row-hover transition-colors">
+<div class="flex items-center justify-center rounded-lg bg-primary/10 text-primary shrink-0 size-10">
+<span class="material-symbols-outlined">terminal</span>
+</div>
+<div class="flex flex-col flex-1">
+<p class="text-sm font-bold leading-tight">Артефакты разработчика</p>
+<p class="text-xs text-slate-500 dark:text-slate-400">Node modules, DerivedData, Logs</p>
+</div>
+<div class="text-right mr-4">
+<p class="text-sm font-semibold">2.5 ГБ</p>
+</div>
+<div class="shrink-0">
+<label class="relative flex h-6 w-11 cursor-pointer items-center rounded-full skeuo-toggle bg-slate-200 dark:bg-slate-700 p-0.5 has-[:checked]:bg-primary transition-colors">
+<input class="invisible absolute peer" type="checkbox"/>
+<div class="h-5 w-5 rounded-full skeuo-handle transition-all peer-checked:translate-x-5"></div>
+</label>
+</div>
+</div>
+<div class="flex items-center gap-4 px-4 py-3 row-hover transition-colors">
+<div class="flex items-center justify-center rounded-lg bg-primary/10 text-primary shrink-0 size-10">
+<span class="material-symbols-outlined">history</span>
+</div>
+<div class="flex flex-col flex-1">
+<p class="text-sm font-bold leading-tight">Логи системы</p>
+<p class="text-xs text-slate-500 dark:text-slate-400">Diagnostic reports, system events</p>
+</div>
+<div class="text-right mr-4">
+<p class="text-sm font-semibold">12.4 МБ</p>
+</div>
+<div class="shrink-0">
+<label class="relative flex h-6 w-11 cursor-pointer items-center rounded-full skeuo-toggle bg-slate-200 dark:bg-slate-700 p-0.5 has-[:checked]:bg-primary transition-colors">
+<input checked="" class="invisible absolute peer" type="checkbox"/>
+<div class="h-5 w-5 rounded-full skeuo-handle transition-all peer-checked:translate-x-5"></div>
+</label>
+</div>
+</div>
+</div>
+<div class="mt-8 p-6 bg-primary/5 dark:bg-primary/10 rounded-xl border border-primary/20 flex items-center justify-between">
+<div>
+<p class="text-slate-600 dark:text-slate-300 text-sm font-medium">Будет удалено:</p>
+<p class="text-2xl font-black text-slate-900 dark:text-slate-100">2.05 ГБ</p>
+</div>
+<div class="flex gap-3">
+<button class="px-6 py-3 rounded-lg font-bold text-sm bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 transition-all">
+                            Отмена
+                        </button>
+<button class="px-8 py-3 rounded-lg font-bold text-sm bg-primary text-white shadow-lg shadow-primary/30 hover:brightness-110 active:scale-95 transition-all flex items-center gap-2">
+<span class="material-symbols-outlined text-lg">auto_fix_high</span>
+                            Очистить
+                        </button>
+</div>
+</div>
+<div class="mt-8 flex flex-col gap-4">
+<div class="relative w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+<div class="absolute top-0 left-0 h-full bg-primary" style="width: 45%;"></div>
+</div>
+<div class="flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-400">
+<span>Занято: 245 ГБ</span>
+<span>Свободно: 255 ГБ</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body></html>

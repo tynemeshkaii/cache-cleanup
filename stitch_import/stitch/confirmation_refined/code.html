@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+
+<html lang="ru"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@300;400;500;600" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#137fec",
+                        "danger": "#ef4444",
+                        "background-light": "#f6f7f8",
+                        "background-dark": "#101922",
+                    },
+                    fontFamily: {
+                        "display": ["Inter", "sans-serif"]
+                    },
+                    borderRadius: {
+                        "DEFAULT": "0.25rem",
+                        "lg": "12px",
+                        "xl": "16px",
+                        "full": "9999px"
+                    },
+                },
+            },
+        }
+    </script>
+<style>
+        .matte-surface {
+            background: linear-gradient(145deg, rgba(255, 255, 255, 0.9) 0%, rgba(240, 242, 245, 0.9) 100%);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(10px);
+        }
+        .inner-shadow-soft {
+            box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.05);
+        }
+        .btn-destructive {
+            background: linear-gradient(180deg, #ff5f57 0%, #eb3b30 100%);
+            box-shadow: 0 2px 4px rgba(235, 59, 48, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+        }
+    </style>
+</head>
+<body class="bg-background-light dark:bg-background-dark font-display min-h-screen flex items-center justify-center p-4">
+<div class="relative w-full max-w-[480px] matte-surface rounded-lg overflow-hidden border border-white/50">
+<header class="flex items-center justify-between px-6 py-4 border-b border-slate-200/60">
+<div class="flex items-center gap-3">
+<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-primary/10 text-primary">
+<span class="material-symbols-outlined text-[20px]">cleaning_services</span>
+</div>
+<h2 class="text-slate-900 font-semibold text-sm tracking-tight">Очистка кэша</h2>
+</div>
+<button class="flex items-center justify-center w-8 h-8 rounded-full hover:bg-slate-200/50 transition-colors text-slate-500">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</header>
+<div class="px-8 pt-8 pb-4 flex flex-col items-center text-center">
+<div class="mb-6 relative">
+<div class="w-20 h-20 rounded-2xl bg-gradient-to-tr from-slate-100 to-slate-50 flex items-center justify-center inner-shadow-soft border border-slate-200">
+<span class="material-symbols-outlined text-slate-400 text-5xl">folder_delete</span>
+</div>
+<div class="absolute -bottom-1 -right-1 bg-danger text-white rounded-full p-1 border-2 border-white">
+<span class="material-symbols-outlined text-[16px] block">priority_high</span>
+</div>
+</div>
+<h3 class="text-slate-900 text-xl font-bold mb-2">Вы уверены?</h3>
+<p class="text-slate-600 text-sm leading-relaxed max-w-[320px]">
+                Вы собираетесь безвозвратно удалить файлы кэша системы. Это действие может ускорить работу, но некоторые данные будут загружаться дольше.
+            </p>
+</div>
+<div class="px-6 py-4">
+<div class="bg-red-50 border border-red-100 rounded-lg p-4 flex gap-4 items-start">
+<div class="text-danger pt-0.5">
+<span class="material-symbols-outlined text-[22px]">warning</span>
+</div>
+<div class="flex flex-col gap-1">
+<p class="text-red-900 text-sm font-bold">Внимание: Риск потери данных</p>
+<p class="text-red-700/80 text-xs font-medium leading-snug">
+                        Некоторые приложения могут сбросить временные настройки или потребовать повторной авторизации.
+                    </p>
+</div>
+</div>
+</div>
+<div class="px-6 py-4 mb-4">
+<label class="flex items-center justify-between p-3 rounded-lg border border-slate-200 bg-white/50 cursor-pointer hover:border-primary/30 transition-all">
+<div class="flex flex-col">
+<span class="text-slate-900 text-xs font-bold">Создать резервную копию</span>
+<span class="text-slate-500 text-[10px]">Рекомендуется перед первой очисткой</span>
+</div>
+<div class="relative inline-flex h-5 w-9 items-center rounded-full bg-slate-200 transition-colors has-[:checked]:bg-primary">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<span class="ml-1 h-3 w-3 rounded-full bg-white transition-transform peer-checked:translate-x-4 shadow-sm"></span>
+</div>
+</label>
+</div>
+<div class="flex flex-col gap-3 px-6 pb-8">
+<button class="w-full btn-destructive h-12 rounded-lg text-white font-bold text-sm tracking-wide active:scale-[0.98] transition-all">
+                Подтвердить и удалить
+            </button>
+<button class="w-full h-11 bg-transparent hover:bg-slate-100/50 text-slate-500 font-semibold text-sm rounded-lg transition-colors">
+                Отмена
+            </button>
+</div>
+</div>
+</body></html>
