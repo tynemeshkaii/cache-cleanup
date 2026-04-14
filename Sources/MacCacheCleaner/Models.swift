@@ -11,6 +11,25 @@ struct CleanupTarget: Sendable {
     let mode: CleanupMode
 }
 
+enum CleanupOperation: String, Sendable {
+    case scan
+    case clean
+}
+
+enum CleanupIssueKind: String, Sendable {
+    case missing
+    case inaccessible
+    case unsafe
+    case cleanupFailed
+}
+
+struct CleanupIssue: Sendable, Equatable {
+    let kind: CleanupIssueKind
+    let operation: CleanupOperation
+    let url: URL
+    let message: String
+}
+
 enum CleanupCategory: String, CaseIterable, Identifiable, Sendable {
     case userCaches
     case containerCaches
@@ -115,13 +134,13 @@ struct CategoryState: Identifiable, Sendable {
 struct CategoryReport: Sendable {
     let category: CleanupCategory
     let sizeBytes: Int64
-    let warnings: [String]
+    let issues: [CleanupIssue]
 }
 
 struct CleanupRunResult: Sendable {
     let freedBytes: Int64
-    let warnings: [String]
-    let backupPath: URL?
+    let issues: [CleanupIssue]
+    let operationReportPath: URL?
 }
 
 @MainActor

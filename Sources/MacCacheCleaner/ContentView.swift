@@ -54,7 +54,7 @@ struct ContentView: View {
 
     @State private var section: AppSection = .overview
     @State private var showConfirmation = false
-    @State private var createSnapshot = true
+    @State private var createOperationReport = true
 
     var body: some View {
         ZStack {
@@ -95,7 +95,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Cleaner")
                         .font(.system(size: 16, weight: .bold))
-                    Text("Версия \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? appVersion)")
+                    Text("Версия \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? AppMetadata.marketingVersion)")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(StitchTheme.textSecondary)
                 }
@@ -807,16 +807,16 @@ struct ContentView: View {
 
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Создать резервную копию")
+                            Text("Создать отчёт операции")
                                 .font(.system(size: 12, weight: .bold))
-                            Text("Рекомендуется перед первой очисткой")
+                            Text("Сохраняет JSON-сводку перед очисткой")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(StitchTheme.textSecondary)
                         }
 
                         Spacer()
 
-                        Toggle("", isOn: $createSnapshot)
+                        Toggle("", isOn: $createOperationReport)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .tint(StitchTheme.primary)
@@ -833,7 +833,7 @@ struct ContentView: View {
 
                     Button("Подтвердить и удалить") {
                         showConfirmation = false
-                        viewModel.cleanSelected(createSnapshot: createSnapshot)
+                        viewModel.cleanSelected(createOperationReport: createOperationReport)
                     }
                     .buttonStyle(StitchDestructiveButtonStyle())
                     .disabled(viewModel.selectedBytes <= 0 || viewModel.isCleaning)

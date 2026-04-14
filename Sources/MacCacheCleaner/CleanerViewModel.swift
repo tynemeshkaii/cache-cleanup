@@ -1,6 +1,59 @@
 import Combine
 import Foundation
 
+enum CleanupWarningFormatter {
+    static func warnings(
+        from issues: [CleanupIssue],
+        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String] {
+        var seen = Set<String>()
+
+        return issues.compactMap { issue in
+            guard let warning = warning(for: issue, homeDirectoryURL: homeDirectoryURL) else {
+                return nil
+            }
+            return seen.insert(warning).inserted ? warning : nil
+        }
+    }
+
+    static func warningText(
+        kind: CleanupIssueKind,
+        path: String,
+        message: String,
+        homePath: String
+    ) -> String? {
+        let displayPath = displayPath(path: path, homePath: homePath)
+
+        switch kind {
+        case .missing:
+            return nil
+        case .inaccessible:
+            return "Нет доступа к \(displayPath). Проверьте Full Disk Access."
+        case .unsafe:
+            return "Путь вне разрешённого списка: \(displayPath)"
+        case .cleanupFailed:
+            return "Не удалось очистить \(displayPath): \(message)"
+        }
+    }
+
+    static func displayPath(path: String, homePath: String) -> String {
+        guard path == homePath || path.hasPrefix(homePath + "/") else {
+            return path
+        }
+
+        return "~" + path.dropFirst(homePath.count)
+    }
+
+    private static func warning(for issue: CleanupIssue, homeDirectoryURL: URL) -> String? {
+        warningText(
+            kind: issue.kind,
+            path: issue.url.standardizedFileURL.path,
+            message: issue.message,
+            homePath: homeDirectoryURL.standardizedFileURL.path
+        )
+    }
+}
+
 @MainActor
 final class CleanerViewModel: ObservableObject {
     @Published var categories: [CategoryState] = CleanupCategory.allCases.map {
@@ -105,28 +158,27 @@ final class CleanerViewModel: ObservableObject {
         warnings = []
 
         Task {
-            let snapshot = categories
-            if snapshot.isEmpty {
+            let categorySnapshot = categories
+            if categorySnapshot.isEmpty {
                 scanProgress = 1
             }
 
-            let total = Double(snapshot.count)
+            let total = Double(categorySnapshot.count)
             var completedCount = 0
             var collectedWarnings: [String] = []
 
             await withTaskGroup(of: CategoryReport.self) { group in
-                for entry in snapshot {
+                for entry in categorySnapshot {
                     group.addTask {
                         await self.cleanupEngine.report(for: entry.category)
                     }
                 }
 
                 for await report in group {
-                    // Update only sizeBytes — preserves selection changes made mid-scan
                     if let idx = categories.firstIndex(where: { $0.category == report.category }) {
                         categories[idx].sizeBytes = report.sizeBytes
                     }
-                    collectedWarnings.append(contentsOf: report.warnings)
+                    collectedWarnings.append(contentsOf: CleanupWarningFormatter.warnings(from: report.issues))
                     completedCount += 1
                     scanProgress = Double(completedCount) / total
                 }
@@ -142,7 +194,7 @@ final class CleanerViewModel: ObservableObject {
         }
     }
 
-    func cleanSelected(createSnapshot: Bool) {
+    func cleanSelected(createOperationReport: Bool) {
         guard !isCleaning else {
             return
         }
@@ -158,18 +210,18 @@ final class CleanerViewModel: ObservableObject {
         warnings = []
 
         Task {
-            let backupPath = createSnapshot ? createCleanupSnapshot(categories: selected) : nil
+            let operationReportPath = createOperationReport ? makeOperationReport(categories: selected) : nil
             let result = await cleanupEngine.clean(categories: selected)
             lastFreedBytes = result.freedBytes
 
-            var mergedWarnings = result.warnings
-            if createSnapshot, backupPath == nil {
-                mergedWarnings.append("Не удалось создать snapshot перед очисткой.")
+            var mergedWarnings = CleanupWarningFormatter.warnings(from: result.issues)
+            if createOperationReport, operationReportPath == nil {
+                mergedWarnings.append("Не удалось создать отчёт операции перед очисткой.")
             }
 
             warnings = unique(mergedWarnings)
-            if let backupPath {
-                statusText = "Очистка завершена. Освобождено \(ByteFormatter.string(result.freedBytes)). Snapshot: \(backupPath.lastPathComponent)."
+            if let operationReportPath {
+                statusText = "Очистка завершена. Освобождено \(ByteFormatter.string(result.freedBytes)). Отчёт: \(operationReportPath.lastPathComponent)."
             } else {
                 statusText = "Очистка завершена. Освобождено \(ByteFormatter.string(result.freedBytes))."
             }
@@ -183,8 +235,8 @@ final class CleanerViewModel: ObservableObject {
         categories.filter(\.selected).map(\.category)
     }
 
-    private func createCleanupSnapshot(categories selected: [CleanupCategory]) -> URL? {
-        struct Snapshot: Codable {
+    private func makeOperationReport(categories selected: [CleanupCategory]) -> URL? {
+        struct OperationReport: Codable {
             struct CategoryEntry: Codable {
                 let category: String
                 let bytes: Int64
@@ -205,14 +257,14 @@ final class CleanerViewModel: ObservableObject {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
 
             let entries = categories.map { state in
-                Snapshot.CategoryEntry(
+                OperationReport.CategoryEntry(
                     category: state.category.rawValue,
                     bytes: state.sizeBytes,
                     selected: selected.contains(state.category)
                 )
             }
 
-            let snapshot = Snapshot(
+            let operationReport = OperationReport(
                 createdAt: Date(),
                 selectedTotalBytes: selectedBytes,
                 entries: entries
@@ -220,10 +272,10 @@ final class CleanerViewModel: ObservableObject {
 
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyyMMdd_HHmmss"
-            let filename = "cleanup_snapshot_\(formatter.string(from: Date())).json"
+            let filename = "\(AppMetadata.operationReportFilePrefix)_\(formatter.string(from: Date())).json"
             let fileURL = directory.appendingPathComponent(filename)
 
-            let data = try JSONEncoder().encode(snapshot)
+            let data = try JSONEncoder().encode(operationReport)
             try data.write(to: fileURL, options: [.atomic])
 
             return fileURL

@@ -13,6 +13,65 @@ enum CleanupEngineError: LocalizedError {
 }
 
 actor CleanupEngine {
+    private let userCacheEntriesOwnedByOtherCategories: Set<String> = [
+        "com.apple.Safari", "Google", "com.google.Chrome",
+        "BraveSoftware", "com.microsoft.edgemac", "Firefox", "org.mozilla.firefox",
+        "pip", "Homebrew", "npm", "node-gyp"
+    ]
+
+    private let staticSafeRelativeRoots: [String] = [
+        "Library/Developer/Xcode/DerivedData",
+        "Library/Developer/Xcode/Archives",
+        "Library/Developer/CoreSimulator/Caches",
+        "Library/Application Support/Cursor/CachedData",
+        "Library/Application Support/Cursor/logs",
+        ".cursor-server/data/Machine/logs",
+        "Library/Caches/com.apple.Safari",
+        "Library/Caches/Google/Chrome",
+        "Library/Caches/com.google.Chrome",
+        "Library/Caches/BraveSoftware/Brave-Browser",
+        "Library/Caches/com.microsoft.edgemac",
+        "Library/Caches/Firefox",
+        "Library/Caches/org.mozilla.firefox",
+        ".cache/pip",
+        "Library/Caches/pip",
+        "Library/Caches/Homebrew",
+        "Library/Caches/npm",
+        ".npm/_cacache",
+        ".yarn/berry/cache",
+        "Library/Caches/node-gyp",
+        "Library/Logs",
+        "Library/Application Support/CrashReporter",
+        ".Trash"
+    ]
+
+    private let allowedContainerSuffixes: [String] = [
+        "Data/Library/Caches",
+        "Data/Library/Logs"
+    ]
+
+    private struct TargetResolution {
+        var targets: [CleanupTarget]
+        var issues: [CleanupIssue]
+    }
+
+    private struct SizeOutcome {
+        var bytes: Int64
+        var issues: [CleanupIssue]
+    }
+
+    private enum PathStatus {
+        case missing
+        case existing(isDirectory: Bool)
+        case inaccessible(String)
+    }
+
+    private enum DirectoryReadResult {
+        case entries([URL])
+        case missing
+        case issue(CleanupIssue)
+    }
+
     private let fileManager = FileManager.default
 
     private var homeURL: URL {
@@ -20,129 +79,134 @@ actor CleanupEngine {
     }
 
     func report(for category: CleanupCategory) -> CategoryReport {
-        let targets = resolveTargets(for: category)
-        let warnings = targets.compactMap { target -> String? in
-            isSafePath(target.url) ? nil : "Пропущен небезопасный путь: \(target.url.path)"
-        }
+        let resolution = resolveTargets(for: category, operation: .scan)
+        var total: Int64 = 0
+        var issues = resolution.issues
 
-        let total = targets
-            .filter { isSafePath($0.url) }
-            .reduce(Int64(0)) { partial, target in
-                partial + size(of: target)
+        for target in resolution.targets {
+            guard isSafePath(target.url) else {
+                issues.append(Self.issue(.unsafe, operation: .scan, url: target.url))
+                continue
             }
 
-        return CategoryReport(category: category, sizeBytes: total, warnings: warnings)
+            let sizeOutcome = size(of: target, operation: .scan)
+            total += sizeOutcome.bytes
+            issues.append(contentsOf: sizeOutcome.issues)
+        }
+
+        return CategoryReport(category: category, sizeBytes: total, issues: Self.uniqueIssues(issues))
     }
 
     func clean(categories: [CleanupCategory]) -> CleanupRunResult {
         var freedBytes: Int64 = 0
-        var warnings: [String] = []
+        var issues: [CleanupIssue] = []
 
         for category in categories {
-            for target in resolveTargets(for: category) {
-                if !isSafePath(target.url) {
-                    warnings.append("Пропущен небезопасный путь: \(target.url.path)")
+            let resolution = resolveTargets(for: category, operation: .clean)
+            issues.append(contentsOf: resolution.issues)
+
+            for target in resolution.targets {
+                guard isSafePath(target.url) else {
+                    issues.append(Self.issue(.unsafe, operation: .clean, url: target.url))
                     continue
                 }
 
-                guard exists(target.url) else {
+                let before = size(of: target, operation: .clean)
+                issues.append(contentsOf: before.issues)
+                guard before.bytes > 0 else {
                     continue
                 }
 
-                let before = size(of: target)
-                guard before > 0 else {
+                issues.append(contentsOf: clean(target: target))
+
+                let after = size(of: target, operation: .clean)
+                issues.append(contentsOf: after.issues)
+                guard after.bytes < before.bytes else {
                     continue
                 }
 
-                do {
-                    switch target.mode {
-                    case .clearDirectoryContents:
-                        try clearDirectoryContents(target.url)
-                    case .removeItem:
-                        try removeItem(target.url)
-                    }
-                } catch {
-                    warnings.append("Не удалось очистить \(target.url.path): \(error.localizedDescription)")
-                    continue
-                }
-
-                let after = size(of: target)
-                freedBytes += max(0, before - after)
+                freedBytes += max(0, before.bytes - after.bytes)
             }
         }
 
-        return CleanupRunResult(freedBytes: freedBytes, warnings: warnings, backupPath: nil)
+        return CleanupRunResult(freedBytes: freedBytes, issues: Self.uniqueIssues(issues), operationReportPath: nil)
     }
 
-    private func resolveTargets(for category: CleanupCategory) -> [CleanupTarget] {
+    private func resolveTargets(for category: CleanupCategory, operation: CleanupOperation) -> TargetResolution {
         switch category {
         case .userCaches:
-            // Cleans all of ~/Library/Caches except subdirs owned by
-            // browserCaches and packageManagerCaches, so categories are non-overlapping.
-            let ownedByOtherCategories: Set<String> = [
-                "com.apple.Safari", "Google", "com.google.Chrome",
-                "BraveSoftware", "com.microsoft.edgemac", "Firefox", "org.mozilla.firefox",
-                "pip", "Homebrew", "npm", "node-gyp"
-            ]
-            return subcacheTargets(excluding: ownedByOtherCategories)
+            return subcacheTargets(excluding: userCacheEntriesOwnedByOtherCategories, operation: operation)
 
         case .containerCaches:
-            return containerDirectories(
+            let resolution = containerDirectories(
                 rootRelativePath: "Library/Containers",
-                suffixPath: "Data/Library/Caches"
+                suffixPath: "Data/Library/Caches",
+                operation: operation
             )
-            .map { CleanupTarget(url: $0, mode: .clearDirectoryContents) }
+            return TargetResolution(
+                targets: resolution.targets.map { CleanupTarget(url: $0, mode: .clearDirectoryContents) },
+                issues: resolution.issues
+            )
 
         case .developerArtifacts:
-            return [
-                cleanupDirectory("Library/Developer/Xcode/DerivedData"),
-                cleanupDirectory("Library/Developer/Xcode/Archives"),
-                cleanupDirectory("Library/Developer/CoreSimulator/Caches"),
-                cleanupDirectory("Library/Application Support/Cursor/CachedData"),
-                cleanupDirectory("Library/Application Support/Cursor/logs"),
-                cleanupDirectory(".cursor-server/data/Machine/logs")
-            ]
+            return TargetResolution(
+                targets: [
+                    cleanupDirectory("Library/Developer/Xcode/DerivedData"),
+                    cleanupDirectory("Library/Developer/Xcode/Archives"),
+                    cleanupDirectory("Library/Developer/CoreSimulator/Caches"),
+                    cleanupDirectory("Library/Application Support/Cursor/CachedData"),
+                    cleanupDirectory("Library/Application Support/Cursor/logs"),
+                    cleanupDirectory(".cursor-server/data/Machine/logs")
+                ],
+                issues: []
+            )
 
         case .browserCaches:
-            return [
-                cleanupDirectory("Library/Caches/com.apple.Safari"),
-                cleanupDirectory("Library/Caches/Google/Chrome"),
-                cleanupDirectory("Library/Caches/com.google.Chrome"),
-                cleanupDirectory("Library/Caches/BraveSoftware/Brave-Browser"),
-                cleanupDirectory("Library/Caches/com.microsoft.edgemac"),
-                cleanupDirectory("Library/Caches/Firefox"),
-                cleanupDirectory("Library/Caches/org.mozilla.firefox")
-            ]
+            return TargetResolution(
+                targets: [
+                    cleanupDirectory("Library/Caches/com.apple.Safari"),
+                    cleanupDirectory("Library/Caches/Google/Chrome"),
+                    cleanupDirectory("Library/Caches/com.google.Chrome"),
+                    cleanupDirectory("Library/Caches/BraveSoftware/Brave-Browser"),
+                    cleanupDirectory("Library/Caches/com.microsoft.edgemac"),
+                    cleanupDirectory("Library/Caches/Firefox"),
+                    cleanupDirectory("Library/Caches/org.mozilla.firefox")
+                ],
+                issues: []
+            )
 
         case .packageManagerCaches:
-            // Library/Caches/{pip,Homebrew,npm,node-gyp} are owned here
-            // (excluded from userCaches above), so no overlap.
-            return [
-                cleanupDirectory(".cache/pip"),
-                cleanupDirectory("Library/Caches/pip"),
-                cleanupDirectory("Library/Caches/Homebrew"),
-                cleanupDirectory("Library/Caches/npm"),
-                cleanupDirectory(".npm/_cacache"),
-                cleanupDirectory(".yarn/berry/cache"),
-                cleanupDirectory("Library/Caches/node-gyp")
-            ]
+            return TargetResolution(
+                targets: [
+                    cleanupDirectory(".cache/pip"),
+                    cleanupDirectory("Library/Caches/pip"),
+                    cleanupDirectory("Library/Caches/Homebrew"),
+                    cleanupDirectory("Library/Caches/npm"),
+                    cleanupDirectory(".npm/_cacache"),
+                    cleanupDirectory(".yarn/berry/cache"),
+                    cleanupDirectory("Library/Caches/node-gyp")
+                ],
+                issues: []
+            )
 
         case .logFiles:
-            var targets = [
+            var targets: [CleanupTarget] = [
                 cleanupDirectory("Library/Logs"),
                 cleanupDirectory("Library/Application Support/CrashReporter")
             ]
-            targets += containerDirectories(
+            let resolution = containerDirectories(
                 rootRelativePath: "Library/Containers",
-                suffixPath: "Data/Library/Logs"
+                suffixPath: "Data/Library/Logs",
+                operation: operation
             )
-            .map { CleanupTarget(url: $0, mode: .clearDirectoryContents) }
-            return targets
+            targets += resolution.targets.map { CleanupTarget(url: $0, mode: .clearDirectoryContents) }
+            return TargetResolution(targets: targets, issues: resolution.issues)
 
         case .trash:
             var targets = [cleanupDirectory(".Trash")]
-            targets += externalVolumeTrashTargets()
-            return targets
+            let resolution = externalVolumeTrashTargets(operation: operation)
+            targets += resolution.targets
+            return TargetResolution(targets: targets, issues: resolution.issues)
         }
     }
 
@@ -153,131 +217,216 @@ actor CleanupEngine {
         )
     }
 
-    /// Returns a target per top-level entry in ~/Library/Caches,
-    /// skipping names listed in `excluding`. Used by userCaches to avoid
-    /// overlapping with browserCaches and packageManagerCaches.
-    private func subcacheTargets(excluding: Set<String>) -> [CleanupTarget] {
+    private func subcacheTargets(excluding: Set<String>, operation: CleanupOperation) -> TargetResolution {
         let cachesURL = homeURL.appendingPathComponent("Library/Caches", isDirectory: true)
-        guard let children = try? fileManager.contentsOfDirectory(
-            at: cachesURL,
-            includingPropertiesForKeys: nil,
-            options: []
-        ) else {
-            return []
+
+        switch directoryContents(of: cachesURL, operation: operation) {
+        case .entries(let children):
+            return TargetResolution(
+                targets: children
+                    .filter { !excluding.contains($0.lastPathComponent) }
+                    .map { CleanupTarget(url: $0, mode: .removeItem) },
+                issues: []
+            )
+        case .missing:
+            return TargetResolution(targets: [], issues: [])
+        case .issue(let issue):
+            return TargetResolution(targets: [], issues: [issue])
         }
-        return children
-            .filter { !excluding.contains($0.lastPathComponent) }
-            .map { CleanupTarget(url: $0, mode: .removeItem) }
     }
 
-    private func exists(_ url: URL) -> Bool {
-        fileManager.fileExists(atPath: url.path)
-    }
-
-    private func containerDirectories(rootRelativePath: String, suffixPath: String) -> [URL] {
+    private func containerDirectories(
+        rootRelativePath: String,
+        suffixPath: String,
+        operation: CleanupOperation
+    ) -> (targets: [URL], issues: [CleanupIssue]) {
         let root = homeURL.appendingPathComponent(rootRelativePath, isDirectory: true)
-        guard let directories = try? fileManager.contentsOfDirectory(
-            at: root,
+        let rootContents = directoryContents(
+            of: root,
+            operation: operation,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return []
+        )
+
+        let directories: [URL]
+        switch rootContents {
+        case .entries(let value):
+            directories = value
+        case .missing:
+            return ([], [])
+        case .issue(let issue):
+            return ([], [issue])
         }
 
-        return directories.compactMap { directory in
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        var issues: [CleanupIssue] = []
+        let targets = directories.compactMap { directory -> URL? in
+            switch pathStatus(of: directory) {
+            case .missing:
+                return nil
+            case .existing(let isDirectory):
+                guard isDirectory else {
+                    return nil
+                }
+            case .inaccessible(let message):
+                issues.append(Self.issue(.inaccessible, operation: operation, url: directory, message: message))
                 return nil
             }
 
             let candidate = directory.appendingPathComponent(suffixPath, isDirectory: true)
-            var candidateIsDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: candidate.path, isDirectory: &candidateIsDirectory), candidateIsDirectory.boolValue else {
+            switch pathStatus(of: candidate) {
+            case .missing:
+                return nil
+            case .existing(let isDirectory):
+                return isDirectory ? candidate : nil
+            case .inaccessible(let message):
+                issues.append(Self.issue(.inaccessible, operation: operation, url: candidate, message: message))
                 return nil
             }
-
-            return candidate
         }
+
+        return (targets, issues)
     }
 
-    private func externalVolumeTrashTargets() -> [CleanupTarget] {
+    private func externalVolumeTrashTargets(operation: CleanupOperation) -> TargetResolution {
         let uid = String(getuid())
         let volumesURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
-
-        guard let volumes = try? fileManager.contentsOfDirectory(
-            at: volumesURL,
+        let rootContents = directoryContents(
+            of: volumesURL,
+            operation: operation,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return []
+        )
+
+        let volumes: [URL]
+        switch rootContents {
+        case .entries(let value):
+            volumes = value
+        case .missing:
+            return TargetResolution(targets: [], issues: [])
+        case .issue(let issue):
+            return TargetResolution(targets: [], issues: [issue])
         }
 
-        return volumes.compactMap { volume in
+        var issues: [CleanupIssue] = []
+        let targets = volumes.compactMap { volume -> CleanupTarget? in
             let userTrash = volume
                 .appendingPathComponent(".Trashes", isDirectory: true)
                 .appendingPathComponent(uid, isDirectory: true)
 
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: userTrash.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            switch pathStatus(of: userTrash) {
+            case .missing:
+                return nil
+            case .existing(let isDirectory):
+                guard isDirectory else {
+                    return nil
+                }
+            case .inaccessible(let message):
+                issues.append(Self.issue(.inaccessible, operation: operation, url: userTrash, message: message))
                 return nil
             }
 
             return CleanupTarget(url: userTrash, mode: .clearDirectoryContents)
         }
+
+        return TargetResolution(targets: targets, issues: issues)
     }
 
     private func isSafePath(_ url: URL) -> Bool {
         let path = url.standardizedFileURL.path
-        let homePath = homeURL.standardizedFileURL.path
-        let allowedPrefixes = [
-            "\(homePath)/Library/Caches",
-            "\(homePath)/Library/Containers",
-            "\(homePath)/Library/Developer",
-            "\(homePath)/Library/Logs",
-            "\(homePath)/Library/Application Support",
-            "\(homePath)/.cache",
-            "\(homePath)/.npm",
-            "\(homePath)/.yarn",
-            "\(homePath)/.Trash",
-            "\(homePath)/.cursor-server"
-        ]
-
-        if path.hasPrefix("/Volumes/") && path.contains("/.Trashes/") {
-            return true
-        }
-
-        return allowedPrefixes.contains(where: { prefix in
-            path == prefix || path.hasPrefix(prefix + "/")
-        })
+        return isSafeStaticRoot(path)
+            || isSafeUserCacheEntry(path)
+            || isSafeContainerPath(path)
+            || isSafeExternalTrashPath(path)
     }
 
-    private func size(of target: CleanupTarget) -> Int64 {
+    private func isSafeStaticRoot(_ path: String) -> Bool {
+        staticSafeRelativeRoots.contains { relativeRoot in
+            isPath(path, insideOrEqualTo: homeURL.appendingPathComponent(relativeRoot).standardizedFileURL.path)
+        }
+    }
+
+    private func isSafeUserCacheEntry(_ path: String) -> Bool {
+        let cachesRootPath = homeURL
+            .appendingPathComponent("Library/Caches", isDirectory: true)
+            .standardizedFileURL.path
+
+        guard path.hasPrefix(cachesRootPath + "/") else {
+            return false
+        }
+
+        let remainder = path.dropFirst(cachesRootPath.count + 1)
+        guard !remainder.isEmpty, !remainder.contains("/") else {
+            return false
+        }
+
+        return !userCacheEntriesOwnedByOtherCategories.contains(String(remainder))
+    }
+
+    private func isSafeContainerPath(_ path: String) -> Bool {
+        let containersRootPath = homeURL
+            .appendingPathComponent("Library/Containers", isDirectory: true)
+            .standardizedFileURL.path
+
+        guard path.hasPrefix(containersRootPath + "/") else {
+            return false
+        }
+
+        let relativePath = String(path.dropFirst(containersRootPath.count + 1))
+
+        return allowedContainerSuffixes.contains { suffix in
+            relativePath.hasSuffix("/" + suffix) || relativePath.contains("/" + suffix + "/")
+        }
+    }
+
+    private func isSafeExternalTrashPath(_ path: String) -> Bool {
+        let uid = String(getuid())
+        let marker = "/.Trashes/\(uid)"
+
+        guard path.hasPrefix("/Volumes/"), let markerRange = path.range(of: marker) else {
+            return false
+        }
+
+        let suffix = path[markerRange.upperBound...]
+        return suffix.isEmpty || suffix.first == "/"
+    }
+
+    private func isPath(_ path: String, insideOrEqualTo root: String) -> Bool {
+        path == root || path.hasPrefix(root + "/")
+    }
+
+    private func size(of target: CleanupTarget, operation: CleanupOperation) -> SizeOutcome {
         switch target.mode {
         case .removeItem:
-            return recursiveSize(of: target.url)
+            return recursiveSize(of: target.url, operation: operation)
         case .clearDirectoryContents:
-            guard let children = try? fileManager.contentsOfDirectory(
-                at: target.url,
-                includingPropertiesForKeys: nil,
-                options: []
-            ) else {
-                return 0
-            }
-
-            return children.reduce(Int64(0)) { sum, child in
-                sum + recursiveSize(of: child)
+            switch directoryContents(of: target.url, operation: operation) {
+            case .entries(let children):
+                return children.reduce(into: SizeOutcome(bytes: 0, issues: [])) { partial, child in
+                    let childOutcome = recursiveSize(of: child, operation: operation)
+                    partial.bytes += childOutcome.bytes
+                    partial.issues.append(contentsOf: childOutcome.issues)
+                }
+            case .missing:
+                return SizeOutcome(bytes: 0, issues: [])
+            case .issue(let issue):
+                return SizeOutcome(bytes: 0, issues: [issue])
             }
         }
     }
 
-    private func recursiveSize(of url: URL) -> Int64 {
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
-            return 0
-        }
-
-        if !isDirectory.boolValue {
-            return fileSize(of: url)
+    private func recursiveSize(of url: URL, operation: CleanupOperation) -> SizeOutcome {
+        switch pathStatus(of: url) {
+        case .missing:
+            return SizeOutcome(bytes: 0, issues: [])
+        case .existing(let isDirectory):
+            if !isDirectory {
+                return fileSize(of: url, operation: operation)
+            }
+        case .inaccessible(let message):
+            return SizeOutcome(
+                bytes: 0,
+                issues: [Self.issue(.inaccessible, operation: operation, url: url, message: message)]
+            )
         }
 
         let resourceKeys: Set<URLResourceKey> = [
@@ -289,19 +438,51 @@ actor CleanupEngine {
             .fileSizeKey
         ]
 
+        var issues: [CleanupIssue] = []
+        var reportedChildAccessFailure = false
+
         guard let enumerator = fileManager.enumerator(
             at: url,
             includingPropertiesForKeys: Array(resourceKeys),
             options: [],
-            errorHandler: { _, _ in true }
+            errorHandler: { _, error in
+                guard !reportedChildAccessFailure else {
+                    return true
+                }
+                reportedChildAccessFailure = true
+                issues.append(
+                    Self.issue(
+                        .inaccessible,
+                        operation: operation,
+                        url: url,
+                        message: "Часть содержимого директории недоступна: \(error.localizedDescription)"
+                    )
+                )
+                return true
+            }
         ) else {
-            return 0
+            return SizeOutcome(
+                bytes: 0,
+                issues: [Self.issue(.inaccessible, operation: operation, url: url, message: "Не удалось перечислить содержимое директории.")]
+            )
         }
 
         var total: Int64 = 0
+        var reportedMetadataFailure = false
 
         for case let fileURL as URL in enumerator {
             guard let values = try? fileURL.resourceValues(forKeys: resourceKeys) else {
+                if !reportedMetadataFailure {
+                    reportedMetadataFailure = true
+                    issues.append(
+                        Self.issue(
+                            .inaccessible,
+                            operation: operation,
+                            url: url,
+                            message: "Часть содержимого директории недоступна."
+                        )
+                    )
+                }
                 continue
             }
 
@@ -317,48 +498,179 @@ actor CleanupEngine {
             }
         }
 
-        return total
+        return SizeOutcome(bytes: total, issues: issues)
     }
 
-    private func fileSize(of url: URL) -> Int64 {
+    private func fileSize(of url: URL, operation: CleanupOperation) -> SizeOutcome {
         let keys: Set<URLResourceKey> = [
             .totalFileAllocatedSizeKey,
             .fileAllocatedSizeKey,
             .fileSizeKey
         ]
-        guard let values = try? url.resourceValues(forKeys: keys) else {
-            return 0
+
+        do {
+            let values = try url.resourceValues(forKeys: keys)
+            return SizeOutcome(
+                bytes: Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0),
+                issues: []
+            )
+        } catch {
+            if Self.isMissingError(error) {
+                return SizeOutcome(bytes: 0, issues: [])
+            }
+
+            return SizeOutcome(
+                bytes: 0,
+                issues: [Self.issue(.inaccessible, operation: operation, url: url, message: error.localizedDescription)]
+            )
         }
-        return Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0)
     }
 
-    private func clearDirectoryContents(_ directory: URL) throws {
+    private func clean(target: CleanupTarget) -> [CleanupIssue] {
+        switch target.mode {
+        case .clearDirectoryContents:
+            return clearDirectoryContents(target.url)
+        case .removeItem:
+            return removeItem(target.url)
+        }
+    }
+
+    private func clearDirectoryContents(_ directory: URL) -> [CleanupIssue] {
         guard isSafePath(directory) else {
-            throw CleanupEngineError.unsafePath(directory.path)
+            return [Self.issue(.unsafe, operation: .clean, url: directory)]
         }
 
-        guard exists(directory) else {
-            return
-        }
-
-        let children = try fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: nil,
-            options: []
-        )
-
-        for child in children {
-            try removeItem(child)
+        switch directoryContents(of: directory, operation: .clean) {
+        case .entries(let children):
+            return children.flatMap(removeItem)
+        case .missing:
+            return []
+        case .issue(let issue):
+            return [issue]
         }
     }
 
-    private func removeItem(_ url: URL) throws {
+    private func removeItem(_ url: URL) -> [CleanupIssue] {
         guard isSafePath(url) else {
-            throw CleanupEngineError.unsafePath(url.path)
+            return [Self.issue(.unsafe, operation: .clean, url: url)]
         }
-        guard exists(url) else {
-            return
+
+        switch pathStatus(of: url) {
+        case .missing:
+            return []
+        case .existing:
+            break
+        case .inaccessible(let message):
+            return [Self.issue(.inaccessible, operation: .clean, url: url, message: message)]
         }
-        try fileManager.removeItem(at: url)
+
+        do {
+            try fileManager.removeItem(at: url)
+            return []
+        } catch {
+            if Self.isMissingError(error) {
+                return []
+            }
+
+            return [Self.issue(.cleanupFailed, operation: .clean, url: url, message: error.localizedDescription)]
+        }
+    }
+
+    private func pathStatus(of url: URL) -> PathStatus {
+        do {
+            let attributes = try fileManager.attributesOfItem(atPath: url.path)
+            let type = attributes[.type] as? FileAttributeType
+            return .existing(isDirectory: type == .typeDirectory)
+        } catch {
+            if Self.isMissingError(error) {
+                return .missing
+            }
+            return .inaccessible(error.localizedDescription)
+        }
+    }
+
+    private func directoryContents(
+        of directory: URL,
+        operation: CleanupOperation,
+        includingPropertiesForKeys keys: [URLResourceKey]? = nil,
+        options: FileManager.DirectoryEnumerationOptions = []
+    ) -> DirectoryReadResult {
+        switch pathStatus(of: directory) {
+        case .missing:
+            return .missing
+        case .existing(let isDirectory):
+            guard isDirectory else {
+                return .issue(
+                    Self.issue(
+                        .inaccessible,
+                        operation: operation,
+                        url: directory,
+                        message: "Ожидалась директория."
+                    )
+                )
+            }
+        case .inaccessible(let message):
+            return .issue(Self.issue(.inaccessible, operation: operation, url: directory, message: message))
+        }
+
+        do {
+            return .entries(
+                try fileManager.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: keys,
+                    options: options
+                )
+            )
+        } catch {
+            if Self.isMissingError(error) {
+                return .missing
+            }
+            return .issue(Self.issue(.inaccessible, operation: operation, url: directory, message: error.localizedDescription))
+        }
+    }
+
+    private static func issue(
+        _ kind: CleanupIssueKind,
+        operation: CleanupOperation,
+        url: URL,
+        message: String? = nil
+    ) -> CleanupIssue {
+        let defaultMessage: String
+        switch kind {
+        case .missing:
+            defaultMessage = "Путь не найден."
+        case .inaccessible:
+            defaultMessage = "Нет доступа к пути."
+        case .unsafe:
+            defaultMessage = CleanupEngineError.unsafePath(url.path).localizedDescription
+        case .cleanupFailed:
+            defaultMessage = "Не удалось выполнить очистку."
+        }
+
+        return CleanupIssue(
+            kind: kind,
+            operation: operation,
+            url: url,
+            message: message ?? defaultMessage
+        )
+    }
+
+    private static func isMissingError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError
+    }
+
+    private static func uniqueIssues(_ issues: [CleanupIssue]) -> [CleanupIssue] {
+        var seen = Set<String>()
+
+        return issues.filter { issue in
+            let key = [
+                issue.kind.rawValue,
+                issue.operation.rawValue,
+                issue.url.standardizedFileURL.path,
+                issue.message
+            ].joined(separator: "|")
+            return seen.insert(key).inserted
+        }
     }
 }

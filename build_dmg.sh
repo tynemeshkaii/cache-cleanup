@@ -3,8 +3,10 @@ set -euo pipefail
 
 APP_NAME="MacCacheCleaner"
 BUNDLE_ID="com.pesnya.maccachecleaner"
-VERSION="${1:-1.0.0}"
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+APP_METADATA_FILE="$ROOT_DIR/Sources/MacCacheCleaner/AppMetadata.swift"
+SOURCE_VERSION="$(sed -n 's/.*marketingVersion = \"\\([^\"]*\\)\".*/\\1/p' "$APP_METADATA_FILE" | head -n 1)"
+VERSION="${1:-$SOURCE_VERSION}"
 RELEASE_BIN="$ROOT_DIR/.build/$(uname -m)-apple-macosx/release/$APP_NAME"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
@@ -14,6 +16,17 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 DMG_STAGE="$DIST_DIR/dmg_stage"
 DMG_PATH="$DIST_DIR/${APP_NAME}-${VERSION}.dmg"
 VOL_NAME="$APP_NAME Installer"
+
+if [[ -z "$SOURCE_VERSION" ]]; then
+  echo "Unable to read marketingVersion from: $APP_METADATA_FILE"
+  exit 1
+fi
+
+if [[ $# -gt 0 && "$VERSION" != "$SOURCE_VERSION" ]]; then
+  echo "Version mismatch: build_dmg.sh argument '$VERSION' does not match AppMetadata.marketingVersion '$SOURCE_VERSION'"
+  echo "Update Sources/MacCacheCleaner/AppMetadata.swift instead of overriding the package version."
+  exit 1
+fi
 
 if [[ ! -x "$RELEASE_BIN" ]]; then
   echo "Release binary not found: $RELEASE_BIN"
@@ -61,7 +74,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>NSRemovableVolumesUsageDescription</key>
     <string>MacCacheCleaner очищает Корзину на подключённых внешних дисках.</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>MacCacheCleaner сохраняет резервные копии списка категорий перед очисткой.</string>
+    <string>MacCacheCleaner сохраняет JSON-отчёты об операции перед очисткой.</string>
 </dict>
 </plist>
 PLIST

@@ -7,11 +7,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 swift build                    # debug build
 swift build -c release         # release build
+swift test                     # run package tests
 swift run MacCacheCleaner      # run app
-./build_dmg.sh <version>       # package into .dmg (requires release build first)
+./build_dmg.sh [version]       # package into .dmg; version is sourced from AppMetadata by default
 ```
 
-No test target exists (`Tests/` directory is absent); `swift test` will fail with "no tests found".
+`swift test` is supported again. The current test target uses `swift-testing` and explicit Command Line Tools framework/plugin search paths because this environment is running under `xcode-select` → `CommandLineTools`, not a full Xcode app bundle.
 
 Full Disk Access may be required at runtime: `System Settings → Privacy & Security → Full Disk Access`.
 
@@ -20,11 +21,13 @@ Full Disk Access may be required at runtime: `System Settings → Privacy & Secu
 Data flow: `MacCacheCleanerApp` → `ContentView` (owns `@StateObject CleanerViewModel`) → `CleanupEngine` (actor).
 
 Layer responsibilities:
-- **`Models.swift`** — domain types (`CleanupCategory`, `CleanupTarget`, `CategoryReport`) and all category metadata (title, icon, subtitle). The canonical list of what categories exist.
-- **`CleanupEngine.swift`** — the safety boundary. Owns `resolveTargets(for:)`, `isSafePath(_:)`, size calculation, and actual deletion. All changes to which paths are cleaned must go through here.
-- **`CleanerViewModel.swift`** — `@MainActor` orchestrator: runs scan/clean lifecycle, holds scan progress and status text, writes pre-clean JSON snapshots to `~/Documents/MacCacheCleaner/`.
+- **`Models.swift`** — domain types (`CleanupCategory`, `CleanupTarget`, `CategoryReport`, `CleanupIssue`) and all category metadata (title, icon, subtitle). The canonical list of what categories exist.
+- **`CleanupEngine.swift`** — the safety boundary. Owns `resolveTargets(for:)`, `isSafePath(_:)`, size calculation, actual deletion, and structured filesystem diagnostics for `missing` / `inaccessible` / `unsafe` / `cleanupFailed`. All changes to which paths are cleaned must go through here.
+- **`CleanerViewModel.swift`** — `@MainActor` orchestrator: runs scan/clean lifecycle, aggregates `CleanupIssue` values into user-facing warnings, holds scan progress and status text, writes pre-clean JSON operation reports to `~/Documents/MacCacheCleaner/`.
 - **`ContentView.swift`** — UI only; sidebar, overview dashboard, cleanup table, confirmation modal, loading/empty/error states. Very large; extract subviews when making significant UI changes.
 - **`AppTheme.swift`** — single source of truth for design tokens (colors, gradients, button styles, card modifiers). Change tokens here, not inline across ContentView.
+- **`AppMetadata.swift`** — single source of truth for the marketing version and shared app-level metadata used by both Swift code and packaging scripts.
+- **`Tests/MacCacheCleanerTests`** — smoke tests for warning formatting and related safety-adjacent behavior. If test infrastructure changes, preserve compatibility with the current CLT-based environment or document the new requirement explicitly.
 
 ## Safety Invariants (Non-negotiable)
 
@@ -35,6 +38,7 @@ Layer responsibilities:
 5. No expanding cleanup to all of `$HOME` by wildcard without a full safety audit.
 6. External volumes only via `/.Trashes/<uid>` (user trash only).
 7. Inaccessible paths → skip with warning, never silently count as success.
+8. `missing` paths are normal and should not be surfaced as user-facing warnings by default.
 
 ## Adding a New Cleanup Category
 
@@ -54,9 +58,11 @@ Requires synchronized changes across:
 ## Known Issues / Context
 
 - `ContentView.swift` is intentionally large; the Settings screen is a stub; the States section is partly demonstrational.
-- `CleanupRunResult.backupPath` is always `nil` from the engine — snapshot creation happens in `CleanerViewModel`, not in `CleanupEngine`.
-- Version strings are out of sync: UI sidebar hardcodes `2.1.0`, README mentions `1.1.1`, `dist/` has `1.0.0`/`1.1.0`/`1.1.1`. Sync all three when releasing.
-- Only the first warning from `warnings` is displayed in UI even when multiple exist.
+- `CleanupRunResult.operationReportPath` is always `nil` from the engine — report file creation still happens in `CleanerViewModel`, not in `CleanupEngine`.
+- Marketing version is now centralized in `AppMetadata.marketingVersion`, and `build_dmg.sh` validates its input against that source of truth.
+- Warnings are now generated from structured `CleanupIssue` values. `missing` issues are intentionally hidden from the UI; `inaccessible`, `unsafe`, and `cleanupFailed` are surfaced.
+- `isSafePath(_:)` is now intentionally narrower: it matches concrete cleanup roots, dynamic container cache/log paths, top-level `~/Library/Caches` entries owned by `userCaches`, and per-user external trash only. Do not reintroduce broad prefixes like all of `~/Library/Application Support` or all of `~/Library/Containers`.
+- Remaining follow-up work after the first safety iterations: deeper test coverage for `CleanupEngine.isSafePath(_:)`, `resolveTargets(for:)`, and safety-policy regressions.
 
 ## Sources of Truth
 
